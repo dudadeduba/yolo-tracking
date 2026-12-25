@@ -24,7 +24,7 @@
 
 以下命令在笔记本项目根目录执行。开发环境为 Ubuntu 22.04 和 ROS 2 Humble。示例使用本地 Python 环境 `~/yolo-env`，桌面识别需要 Ultralytics、OpenCV、NumPy 和 RealSense Python 接口。
 
-仓库提供 [PyTorch 权重](../models/multimeter/best.pt)和 [RK3588 INT8 模型](../deploy/build_v2/meter.rknn)。首次克隆后将公开版权重复制到桌面脚本的默认路径。已有同名文件时保留本地版本。
+仓库提供 [PyTorch 权重](../models/multimeter/best.pt)和 [RK3588 INT8 模型](../deploy/build_v2/meter.rknn)。首次克隆后，用 `mkdir -p` 创建桌面识别脚本默认读取权重的目录，已有目录会保留。再用 `cp -n` 将仓库中的 `best.pt` 复制进去，目标位置已有同名权重时会跳过复制。
 
 ```bash
 mkdir -p runs/detect/multimeter2_yolov8n_aug/weights
@@ -33,13 +33,13 @@ cp -n models/multimeter/best.pt runs/detect/multimeter2_yolov8n_aug/weights/best
 
 | 用途                               | 命令                                                                      |
 | ---------------------------------- | ------------------------------------------------------------------------- |
-| D435i 接笔记本录制彩色视频         | `~/yolo-env/bin/python record_RGB.py`                                   |
-| 接相机预览识别和测距，不连接飞控   | `~/yolo-env/bin/python px4_rgbd_follow_v2/check_multimeter.py`          |
-| 运行跟踪与控制单元测试             | `(cd px4_rgbd_follow_v2 && ~/yolo-env/bin/python -m unittest discover)` |
-| 验证 ROS 2 与 EGO 接口             | `bash px4_rgbd_follow_v2/sim/test_follow_ros.sh`                        |
-| 用合成消息验证控制交接与故障处理   | `bash deploy/test_flight_ros.sh`                                        |
-| 检查后台服务互斥和停止条件         | `python3 deploy/test_flight_services.py`                                |
-| 在 PX4/Gazebo 中复测笔记本切换模式 | `bash px4_rgbd_follow_v2/sim/sitl/run.sh dds_laptop`                    |
+| 在笔记本上预览 D435i 彩色画面。按 `r` 开始或停止录像，按 `q` 退出。原始彩色视频保存到 `videos/`，格式为 MP4 | `~/yolo-env/bin/python record_RGB.py`                                   |
+| 查看万用表检测框、锁定 ID、滤波后的深度和相对位置。按 `r` 重新选目标，按 `q` 退出。速度和偏航指令仅供预览，不连接飞控 | `~/yolo-env/bin/python px4_rgbd_follow_v2/check_multimeter.py`          |
+| 在跟踪模块目录中自动查找并运行单元测试，检查测距、目标锁定、坐标转换和控制逻辑。全部通过时显示 `OK` | `(cd px4_rgbd_follow_v2 && ~/yolo-env/bin/python -m unittest discover)` |
+| 在隔离的 ROS 2 环境中模拟目标移动和丢失，检查 EGO 能否根据跟随点生成轨迹，并在进入 `HOLD` 后停止输出旧轨迹 | `bash px4_rgbd_follow_v2/sim/test_follow_ros.sh`                        |
+| 用模拟的 ROS 2 消息测试自动控制交接，检查目标丢失、定位中断、SSH 断连或飞控拒绝切换时的处理 | `bash deploy/test_flight_ros.sh`                                        |
+| 用本机临时服务检查能否阻止重复启动和模拟空中停服，并验证单独停止跟踪后定位仍在运行 | `python3 deploy/test_flight_services.py`                                |
+| 在 PX4/Gazebo 仿真中保持遥控器模式开关不动，由笔记本请求从 Position 切到 Offboard 再切回，核对飞控回执和实际模式 | `bash px4_rgbd_follow_v2/sim/sitl/run.sh dds_laptop`                    |
 
 ROS 2 和仿真测试还需要本地消息包、课程工作空间或已编译的仿真环境，详见[仿真说明](PX4仿真.md)。可查看[笔记本切换模式的仿真记录](../px4_rgbd_follow_v2/sim/sitl/dds_laptop.json)。
 
@@ -49,11 +49,11 @@ ROS 2 和仿真测试还需要本地消息包、课程工作空间或已编译�
 
 | 顺序 | 命令                             | 用途                                   |
 | ---- | -------------------------------- | -------------------------------------- |
-| 1    | `bash deploy/pack_host2.sh`    | 本地生成部署包及校验文件               |
-| 2    | `bash deploy/field.sh install` | 连接 Host_2 后上传、自检并切换到新版本 |
-| 3    | `bash deploy/field.sh build`   | 为当前版本编译 EGO 规划器和轨迹服务    |
+| 1    | `bash deploy/pack_host2.sh`    | 在笔记本上打包 RKNN 模型、跟踪代码、配置和依赖，在 `deploy/build_v2/` 生成 `host2.tar.gz` 和 SHA256 校验文件 |
+| 2    | `bash deploy/field.sh install` | 通过 SSH 上传并校验部署包，在板端运行 RKNN 样图推理和 ByteTrack 自检，切换到新版本。看到 `PASS install` 后再编译 |
+| 3    | `bash deploy/field.sh build`   | 在 Host_2 上为当前版本编译 EGO 规划器和轨迹服务。每次重新安装后执行一次，看到 `PASS build` 即编译完成 |
 
-断电拆桨后再上电，按[任务书](任务书.md)逐项检查。`field.sh` 只做地面联调，其中 `ev-check` 和 `ev-preflight` 会发送真实视觉里程计。测试日志保存在 `deploy/logs/field/`。
+断电拆桨后再上电，按[任务书](任务书.md)逐项检查。`field.sh` 只做地面联调，其中 `ev-check` 检查移动机体时 VINS 与 PX4 的位移方向和幅度是否一致，`ev-preflight` 检查静止漂移和飞控自检状态。两项都会向 PX4 发送真实视觉里程计。测试日志保存在 `deploy/logs/field/`。
 
 ## 笔记本控制
 
@@ -61,14 +61,14 @@ ROS 2 和仿真测试还需要本地消息包、课程工作空间或已编译�
 
 | 输入位置     | 指令                                   | 作用                                                       |
 | ------------ | -------------------------------------- | ---------------------------------------------------------- |
-| 笔记本终端   | `bash deploy/flight.sh start hold`   | 启动持续定位和定点服务                                     |
-| 笔记本终端   | `bash deploy/flight.sh start follow` | 启动持续定位、识别和规划，与上一项二选一                   |
-| 笔记本终端   | `bash deploy/flight.sh status`       | 查看定位、飞控模式和交接条件                               |
-| 笔记本终端   | `bash deploy/flight.sh auto`         | 人工稳定悬停且显示 `READY` 后请求 Offboard，保持终端开启 |
-| 自动控制终端 | `status`                             | 查看当前控制状态                                           |
-| 自动控制终端 | `cancel`                             | 停止跟随并保持位置，控制权仍在程序                         |
-| 自动控制终端 | `manual`                             | 请求返回 Position，确认飞控回报后由飞手操作                |
-| 笔记本终端   | `bash deploy/flight.sh stop`         | 仅在落地上锁后关闭服务和视觉定位                           |
+| 笔记本终端   | `bash deploy/flight.sh start hold`   | 启动 D435i、VINS 和定点控制服务，开始向 PX4 转发视觉里程计。此时仍由飞手控制，无需摆放万用表 |
+| 笔记本终端   | `bash deploy/flight.sh start follow` | 与上一项二选一。启动持续定位，同时运行 YOLO、ByteTrack 和 EGO，识别万用表并规划跟随轨迹，等待飞手交接 |
+| 笔记本终端   | `bash deploy/flight.sh status`       | 查看各服务是否运行、定位是否转发及 PX4 当前模式。交接前确认 `FORWARDING` 和 `READY`，跟踪时还要确认 `follow` 为 `TRACK` |
+| 笔记本终端   | `bash deploy/flight.sh auto`         | 飞手稳定悬停且显示 `READY` 后，请求切换到 Offboard。看到 `PX4 confirmed Offboard` 和 `nav=14` 后确认交接成功，保持终端开启 |
+| 自动控制终端 | `status`                             | 在当前会话中查看控制状态、飞控模式 `nav` 和跟踪状态 `follow`，用于确认程序正在跟随还是保持位置 |
+| 自动控制终端 | `cancel`                             | 请求停止跟随并保持当前位置。用 `status` 确认进入 `HOLD`。控制权仍在程序，本轮无法恢复跟随 |
+| 自动控制终端 | `manual`                             | 请求切回 Position。确认 `PX4 confirmed Position`、`nav=2` 和 `EXIT` 后，由飞手操控降落 |
+| 笔记本终端   | `bash deploy/flight.sh stop`         | 仅在落地上锁后执行。脚本先检查 PX4 遥测，再关闭本轮控制、跟踪和定位服务，停止向飞控发送视觉里程计 |
 
 每轮只允许一次交接。SSH 中断或模式未确认时，飞手立即按预案接管。**空中禁止执行 `stop`。**
 
