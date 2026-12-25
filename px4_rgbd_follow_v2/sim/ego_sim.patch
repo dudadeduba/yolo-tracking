@@ -1,0 +1,47 @@
+--- src/ego_replan_fsm.cpp
++++ src/ego_replan_fsm.cpp
+@@ -207,15 +207,10 @@
+       /*** FSM状态转换 ***/
+       if (exec_state_ == WAIT_TARGET)
+         changeFSMExecState(GEN_NEW_TRAJ, "TRIG");
+-      else
+-      {
+-        while (exec_state_ != EXEC_TRAJ)
+-        {
+-          rclcpp::spin_some(node_);
+-          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+-        }
++      else if (exec_state_ == EXEC_TRAJ)
+         changeFSMExecState(REPLAN_TRAJ, "TRIG");
+-      }
++      // For a pending plan, the next FSM tick consumes the updated global goal.
++      // Never spin this node recursively or interrupt the emergency state.
+ 
+       visualization_->displayGlobalPathList(gloabl_traj, 0.1, 0);
+     }
+@@ -554,7 +549,14 @@
+     case REPLAN_TRAJ:
+     {
+ 
+-      if (planFromCurrentTraj(1))
++      // The optimizer rejects segments shorter than 20 cm. Await a new
++      // goal if we are already there instead of retrying at every tick.
++      if ((odom_pos_ - end_pt_).norm() < 0.2)
++      {
++        have_target_ = false;
++        changeFSMExecState(WAIT_TARGET, "NEAR_GOAL");
++      }
++      else if (planFromCurrentTraj(1))
+       {
+         changeFSMExecState(EXEC_TRAJ, "FSM");
+         publishSwarmTrajs(false);
+--- src/traj_server.cpp
++++ src/traj_server.cpp
+@@ -269,6 +269,7 @@
+   RCLCPP_WARN(node->get_logger(), "[Traj server]: ready.");
+ 
+   rclcpp::spin(node);
++  pos_cmd_pub.reset();
+   rclcpp::shutdown();
+ 
+   return 0;

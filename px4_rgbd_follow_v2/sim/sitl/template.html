@@ -1,0 +1,51 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>PX4 接管回放</title>
+<style>
+body{max-width:920px;margin:4vh auto;padding:0 16px;background:#10202f;color:#ecf5fc;font:16px/1.6 system-ui}
+small,p{color:#acc4d5}button,select{padding:9px 14px;background:#19425d;color:white;border:none;border-radius:6px;font:inherit}
+canvas{width:100%;background:#142a3b;border-radius:12px}input{width:100%;accent-color:#4be0b4}
+b{color:#4be0b4}strong{color:#ffc26d}h2{margin:6px 0 12px}#stats{margin:12px 0}
+</style>
+<small>PX4 v1.17 · GAZEBO X500 · EGO PLANNER</small><h2>飞行模式切换与实际航迹</h2>
+<select id="scenario"><option value="switch">绕墙途中拨杆</option><option value="takeoff">起飞中拨杆</option><option value="loss">设定值断流</option><option value="wall">完整绕墙后拨杆</option></select>
+<button id="play">播放 ×2</button> <button id="jump">跳到切换</button>
+<div id="stats"></div><canvas width="920" height="425" id="map"></canvas>
+<input aria-label="回放进度" id="seek" type="range" min="0" step="1">
+<div id="now"></div>
+<p>俯视图 · 每格 1 米 · <b>切换前</b> / <strong>切换后</strong> · 虚线为剩余航迹。零秒对应飞控日志进入 Position 的时刻。数据来自仿真真值，墙距按机体中心计算。拨杆用时从飞控记录模式槽变化算起，不含无线链路。</p>
+<script>
+const runs=__RUNS__, get=id=>document.getElementById(id), c=get('map').getContext('2d'),
+seek=get('seek'), play=get('play'), pick=get('scenario'), X=x=>x*100, Y=y=>305-y*100;
+let d,a,k,timer;
+function paint(){
+ const i=+seek.value,[t,x,y,z,m]=a[i];
+ c.clearRect(0,0,920,425);c.fillStyle='#213e51';
+ for(let x=0;x<920;x+=100)c.fillRect(x,0,1,425);
+ for(let y=5;y<425;y+=100)c.fillRect(0,y,920,1);
+ c.fillStyle='#516a7b';
+ for(const [l,b,r,h] of d.blocks)c.fillRect(X(l),Y(h),X(r-l),100*(h-b));
+ c.font='17px system-ui';c.fillStyle='#bed3df';c.fillText('起点',195,275);
+ if(pick.value!='takeoff'){c.fillText('✛  目标',602,276)}
+ for(let j=1;j<a.length;j++){
+ c.strokeStyle=j<=k?'#4be0b4':'#ffc26d';c.lineWidth=j<=i?4:2;
+ if(j>i&&j%4<2)continue;
+ c.beginPath();c.moveTo(X(a[j-1][1]),Y(a[j-1][2]));c.lineTo(X(a[j][1]),Y(a[j][2]));c.stroke()}
+ c.strokeStyle='#ffc26d';c.lineWidth=2;c.beginPath();c.arc(X(a[k][1]),Y(a[k][2]),14,0,7);c.stroke();
+ c.fillStyle='white';c.beginPath();c.arc(X(x),Y(y),7,0,7);c.fill();
+ get('now').textContent=t.toFixed(2)+' s　'+({14:'Offboard',2:'Position',4:'Hold'}[m]||m)+'　高度 '+z.toFixed(2)+' m　东 '+x.toFixed(2)+' m　北 '+y.toFixed(2)+' m';
+}
+function stop(){clearInterval(timer);timer=null;play.textContent='播放 ×2'}
+function load(){
+ stop();d=runs[pick.value];a=d.path;k=a.findIndex(r=>r[0]>=0);
+ seek.max=a.length-1;seek.value=k;
+ get('stats').textContent=(d.delay===null?'断流保护触发':'拨杆切换 '+d.delay+' ms')+'　切换后最大水平位移 '+d.travel+' m　全程最近墙距 '+d.gap+' m';paint()
+}
+pick.onchange=load;seek.oninput=()=>{stop();paint()};get('jump').onclick=()=>{stop();seek.value=k;paint()};
+play.onclick=()=>{
+ if(timer)return stop();
+ if(+seek.value>=k)seek.value=0;
+ let start=performance.now(),t=a[+seek.value][0];play.textContent='暂停';
+ timer=setInterval(()=>{let j=+seek.value;while(j<a.length-1&&a[j+1][0]<=t+(performance.now()-start)/500)j++;
+ seek.value=j;paint();if(j==a.length-1)stop()},30)
+};load()
+</script></html>

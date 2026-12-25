@@ -1,0 +1,4 @@
+.ego/
+__pycache__/
+core
+core.*

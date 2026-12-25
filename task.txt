@@ -1,0 +1,33 @@
+基础要求：将yolo部署在无人机算力平台上，实现对机器狗的跟踪，至少20Hz
+
+进阶要求：跟踪其他无人机、自动避障、多目标跟踪、提高鲁棒性、30Hz
+
+当前默认使用新机 Host_2。连接该热点后在笔记本项目根目录运行 bash deploy/test_edge2.sh，完整上传单图测试包、检查板端环境并进行 NPU 测速。日志保存在 deploy/logs/Host_2_*.log。SSH 主机别名为 edge2-host_2。不要复用上一台的测试目录或把旧机测量结果当成新机数据。
+
+设备（指导书配置与上一台设备记录，Host_2 待实测）
+1. PX4 飞控板 Pixhawk 6C Mini。台架实测固件为 PX4 1.17.0（NuttX），与指导书配套的 px4_1.17.params 一致。指导书第 3 章开头另列了 PX4 1.16 作为搭建基线，本项目按实测固件版本匹配 px4_msgs。
+2. Intel RealSense D435i。指导书要求用 USB 3.x 接入机载算力板，该设备提供彩色图像、深度、双目红外图像和相机 IMU 数据。
+3. 无人机算力平台 Khadas Edge2。指导书第 1.1、3.2 节注明板端基线为 Ubuntu 22.04 ARM64（Linux）和 ROS 2 Humble。实物照片中的接口布局及板角「13」「2409」丝印与 Edge2 V13 高度吻合，该版本搭载 Rockchip RK3588S2。手上这块板的实际修订版与当前安装的系统仍待板端核实。
+
+指导书中的连接方式
+- 笔记本通过 Wi-Fi 连接无人机的 Host_X 热点（X 为飞机编号），用 ssh khadas@10.42.0.1 登录 Edge2。可在板端用 hostname -I 核对实际地址。指导书的定位项目目录为 /home/khadas/d435i_vins_px4_uav。
+- D435i 通过 USB 3.x 连接 Edge2。Khadas 官方接口图把蓝色 USB-A 口标为 USB 3.1。
+- Edge2 通过 USB 转串口连接 PX4 的 TELEM2。指导书中的 UXRCE_DDS_CFG=102 对应 TELEM2，串口 TX/RX 交叉并共地。板端运行 Micro XRCE-DDS Agent，串口从 /dev/serial/by-id/ 确认。配套 help.txt 和 PX4 参数备份均使用 921600，已与本机 CH340E 台架联调结果互证。指导书的 ROS 2 通信设置为 ROS_DOMAIN_ID=32、ROS_LOCALHOST_ONLY=0。
+
+目前RealSense Camera已装好驱动；当前电脑系统为Ubuntu22.04LTS，已经安装好ROS2 Humble、Ultralytics 以及相关依赖（见~/yolo-env）。
+
+任务主要难点是提高帧率，目前我们计划使用yolo-8n。模型需要量化，如果量化后性能不行再剪枝。
+
+先检查电脑端环境是否已经配置好（相机驱动、YOLO 环境等）。按老师要求，须先在电脑上跑通 YOLO 识别和结合飞控数据的跟踪链路，再使用无人机算力平台。
+
+1.训练机器狗检测模型。 当前演示使用通用物体权重。收集不同角度、距离和运动状态的机器狗视频，标注 robot_dog，按拍摄场次划分训练集和验证集。微调 YOLOv8n 后，用独立视频检查漏检和跟踪中断。
+2.在电脑上联调 D435i、YOLOv8n 和 PX4。用 D435i 采集彩色画面，运行 YOLOv8n 和 ByteTrack，再结合 PX4 飞控数据，验证系统能输出机器狗的跟踪结果。
+3.核实板型并量化部署。电脑端联调通过后，读取板端设备树和操作系统版本。若确认芯片为 RK3588S2，在电脑上用 RKNN-Toolkit2 将 YOLOv8n 从 ONNX 转为 INT8 RKNN，目标平台参数设为 rk3588，用真实场景图像校准。在同一段验证视频上比较量化前后的结果，再将已验证的跟踪链路迁到板端，用 NPU 运行模型。
+4.用 D435i 在板端验收 20 Hz。 部署完成后，先用 640×480、30 FPS 彩色流连续运行 5 分钟。在机器狗可见时，统计每秒有多少个新采集帧输出了有效跟踪 ID，并记录采集到结果发布的延迟。若低于 20 Hz，先分段测量取帧、预处理、推理和跟踪耗时。只有确认 INT8 推理仍是瓶颈，再做结构化剪枝、微调和重新量化。
+
+《无人机视觉惯性定位实验指导书》见项目目录中的 docs/无人机视觉惯性定位实验指导书.docx，第 1.1、1.6、3.2、3.6、4.3.1 节。
+指导书配套 help.txt https://github.com/W3378516198/d435i_vins_px4_uav/blob/main/help.txt
+指导书配套 PX4 参数备份 https://github.com/W3378516198/d435i_vins_px4_uav/blob/main/px4_1.17.params
+Khadas Edge2 官方接口图 https://docs.khadas.com/products/sbc/edge2/hardware/interfaces
+Khadas Edge2 V13 官方原理图 https://dl.khadas.com/products/edge2/schematics/edge2-sch-v13.pdf
+Rockchip 官方 YOLOv8 部署示例 https://github.com/airockchip/rknn_model_zoo/tree/main/examples/yolov8

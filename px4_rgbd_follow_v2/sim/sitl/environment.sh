@@ -1,0 +1,13 @@
+sitl_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+px4_dir="$sitl_dir/../../../reference/PX4-Autopilot"
+gz_prefix="$HOME/.local/uav-gz/usr"
+gz_lib="$gz_prefix/lib/x86_64-linux-gnu"
+export PATH="$gz_prefix/bin:$HOME/.venvs/uav-sitl/bin:$PATH"
+export PYTHONNOUSERSITE=1
+export CMAKE_PREFIX_PATH="$gz_prefix:${CMAKE_PREFIX_PATH:-}"
+export LD_LIBRARY_PATH="$gz_lib:${LD_LIBRARY_PATH:-}"
+export GZ_CONFIG_PATH="$gz_prefix/share/gz"
+export GZ_SIM_SYSTEM_PLUGIN_PATH="$gz_lib/gz-sim-8/plugins"
+export GZ_SIM_PHYSICS_ENGINE_PATH="$gz_lib/gz-physics-7/engine-plugins"
+export GZ_SIM_RESOURCE_PATH="$px4_dir/Tools/simulation/gz/models:$px4_dir/Tools/simulation/gz/worlds:$gz_prefix/share/gz/gz-sim8"
+export SDF_PATH="$gz_prefix/share/sdformat14"

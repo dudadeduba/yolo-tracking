@@ -1,0 +1,46 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>横穿避障 · Gazebo</title>
+<style>
+body{margin:4vh auto;padding:0 16px;max-width:840px;background:#101a28;color:#e6eff7;font:16px/1.7 system-ui}
+small,p{color:#a7bed1} canvas{display:block;width:100%;background:#152539;border-radius:12px;margin:16px 0}
+button,select{font:inherit;padding:5px 12px;background:#233c58;color:white;border:1px solid #436280;border-radius:7px}input{width:100%;accent-color:#5fded4}b{color:#64e2d0}strong{color:#ffc677}em{font-style:normal;color:#fc8086}output{float:right;font:16px/2 monospace}
+</style>
+<small>PX4 SITL　/　GAZEBO　/　EGO</small>
+<h2>移动目标与横穿障碍物</h2>
+<select id="scenario"><option value="dynamic">较早横穿 · 恢复跟踪</option><option value="late">较晚横穿 · 规划失败停车</option></select>
+<output id="status"></output>
+<canvas width="840" height="560" id="view"></canvas>
+<button id="play">播放</button>　<b>▲ 无人机</b>　<strong>● 目标</strong>　<em>■ 障碍物</em>　<small>虚线表示目标不可见</small>
+<input id="seek" type="range" min="0" value="0" aria-label="时间">
+<div id="stats"></div>
+<p>俯视图每格 1 米。距离按 PX4 估计中心到障碍物设定边界计算，未扣除机身和桨叶。较晚横穿复测未通过预期停车检查，保留供比较。目标观测与点云由仿真场景合成。</p>
+<script>
+const data=__DATA__;
+const $=id=>document.getElementById(id),ctx=$('view').getContext('2d'),slider=$('seek');
+let rows,timer;
+function draw(){
+ const i=+slider.value,[t,x,y,b,c,u,v,a,state,active,visible]=rows[i];
+ $('status').textContent=t.toFixed(1)+' s  '+state+(active?' ▶':' ■');
+ ctx.setTransform(100,0,0,-100,-10,350);ctx.clearRect(0,-3,10,7);
+ function path(points,color,width=.015){
+ ctx.beginPath();for(let [x,y] of points)ctx.lineTo(x,y);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke()}
+ for(let j=-2;j<10;j++){path([[j,-3],[j,4]],'#283d54');path([[0,j],[9,j]],'#283d54')}
+ ctx.fillStyle='#fc8086';ctx.fillRect(b-.3,c-.35,.6,.7);
+ path(rows.slice(0,i+1).map(r=>r.slice(1,3)),'#64e2d0',.04);
+ path(rows.slice(0,i+1).map(r=>r.slice(5,7)),'#ffc677',.025);
+ ctx.setLineDash(visible?[]:[.07,.07]);path([[x,y],[u,v]],visible?'#bed4e5':'#fc8086');ctx.setLineDash([]);
+ ctx.fillStyle='#ffc677';ctx.beginPath();ctx.arc(u,v,.095,0,7);ctx.fill();
+ ctx.translate(x,y);ctx.rotate(a);ctx.fillStyle='#64e2d0';ctx.beginPath();ctx.moveTo(.22,0);ctx.lineTo(-.14,.14);ctx.lineTo(-.07,0);ctx.lineTo(-.14,-.14);ctx.fill()
+}
+function pause(){clearInterval(timer);timer=null;$('play').textContent='播放'}
+function load(){
+ pause();const run=data[$('scenario').value],s=run.stats;rows=run.rows;slider.max=rows.length-1;slider.value=0;
+ $('stats').textContent='最小中心间距 '+s.min_center_gap_m+' m　'+(s.after_reject_m==null?'末端跟随距离 '+s.end_range_m+' m　航向误差 P95 '+s.yaw_error_p95_deg+'°':'拒绝规划后最大位移 '+s.after_reject_m+' m');draw()
+}
+$('play').onclick=()=>{
+ if(timer)return pause();if(+slider.value===rows.length-1)slider.value=0;
+ const start=performance.now(),t=rows[+slider.value][0];$('play').textContent='暂停';
+ timer=setInterval(()=>{let i=+slider.value;while(i+1<rows.length&&rows[i+1][0]<=t+(performance.now()-start)/1000)i++;slider.value=i;draw();if(i===rows.length-1)pause()},30)}
+if(data.late_repeat)$('scenario').add(new Option('较晚横穿复测 · 未触发停车','late_repeat'));
+slider.oninput=()=>{pause();draw()};$('scenario').onchange=load;load()
+</script></html>

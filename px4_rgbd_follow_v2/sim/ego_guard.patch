@@ -1,0 +1,111 @@
+--- include/ego_planner/ego_replan_fsm.h
++++ include/ego_planner/ego_replan_fsm.h
+@@ -10,6 +10,8 @@
+ #include "rclcpp/rclcpp.hpp"
+ #include "std_msgs/msg/empty.hpp"
+ #include <vector>
++#include "std_msgs/msg/int64_multi_array.hpp"
++#include "std_msgs/msg/int64.hpp"
+ #include "visualization_msgs/msg/marker.hpp"
+ 
+ #include "bspline_opt/bspline_optimizer.h"
+@@ -84,6 +86,14 @@
+     rclcpp::Node::SharedPtr node_;
+     rclcpp::TimerBase::SharedPtr exec_timer_, safety_timer_;
+ 
++    int64_t goal_ns_ = 0, cancelled_ns_ = 0;
++    rclcpp::Publisher<std_msgs::msg::Int64MultiArray>::SharedPtr decision_;
++    rclcpp::Subscription<std_msgs::msg::Int64>::SharedPtr cancel_;
++    void decision(int64_t id) {
++      std_msgs::msg::Int64MultiArray msg;
++      msg.data = {goal_ns_, id};
++      decision_->publish(msg);
++    }
+     rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr waypoint_sub_;
+     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
+     rclcpp::Subscription<traj_utils::msg::MultiBsplines>::SharedPtr swarm_trajs_sub_;
+--- src/ego_replan_fsm.cpp
++++ src/ego_replan_fsm.cpp
+@@ -110,6 +110,15 @@
+         });
+ 
+     bspline_pub_ = node_->create_publisher<traj_utils::msg::Bspline>("planning/bspline", 10);
++    decision_ = node_->create_publisher<std_msgs::msg::Int64MultiArray>("/tracking/decision",10);
++    cancel_ = node_->create_subscription<std_msgs::msg::Int64>("/tracking/cancel",10,
++      [this](std_msgs::msg::Int64::ConstSharedPtr msg) {
++        if (msg->data < goal_ns_) return;
++        cancelled_ns_ = std::max(cancelled_ns_, msg->data);
++        have_target_ = have_new_target_ = false;
++        if (exec_state_ != INIT) changeFSMExecState(WAIT_TARGET, "CANCEL");
++        decision(0);
++      });
+     data_disp_pub_ = node_->create_publisher<traj_utils::msg::DataDisp>("planning/data_display", 100);
+ 
+     if (target_type_ == TARGET_TYPE::MANUAL_TARGET)
+@@ -216,6 +225,9 @@
+     }
+     else
+     {
++      decision(-1);
++      have_target_ = false;
++      changeFSMExecState(WAIT_TARGET, "GLOBAL_FAILED");
+       RCLCPP_ERROR(node_->get_logger(), "Unable to generate global trajectory!");
+     }
+   }
+@@ -229,6 +241,9 @@
+ 
+   void EGOReplanFSM::waypointCallback(const std::shared_ptr<const geometry_msgs::msg::PoseStamped> &msg)
+   {
++    const int64_t ns = rclcpp::Time(msg->header.stamp).nanoseconds();
++    if (ns <= cancelled_ns_ || ns <= goal_ns_) return;
++    goal_ns_ = ns;
+     if (msg->pose.position.z < -0.1)
+       return;
+ 
+@@ -829,6 +844,7 @@
+       }
+ 
+       /* 1. publish traj to traj_server */
++      decision(bspline.traj_id);
+       bspline_pub_->publish(bspline);
+ 
+       /* 2. publish traj to the next drone of swarm */
+@@ -923,6 +939,7 @@
+       bspline.knots.push_back(knots(i));
+     }
+ 
++    decision(-2);
+     bspline_pub_->publish(bspline);
+ 
+     return true;
+--- src/traj_server.cpp
++++ src/traj_server.cpp
+@@ -5,6 +5,8 @@
+ #include "std_msgs/msg/empty.hpp"
+ #include "visualization_msgs/msg/marker.hpp"
+ #include <rclcpp/rclcpp.hpp>
++#include "std_msgs/msg/int64.hpp"
++int64_t cancel_ns = 0;
+ 
+ rclcpp::Publisher<quadrotor_msgs::msg::PositionCommand>::SharedPtr pos_cmd_pub;
+ 
+@@ -26,6 +28,7 @@
+ 
+ void bsplineCallback(traj_utils::msg::Bspline::ConstPtr msg)
+ {
++  if (rclcpp::Time(msg->start_time).nanoseconds() <= cancel_ns) return;
+   // parse pos traj
+ 
+   Eigen::MatrixXd pos_pts(3, msg->pos_pts.size());
+@@ -236,6 +239,11 @@
+   rclcpp::init(argc, argv);
+   auto node = rclcpp::Node::make_shared("traj_server");
+ 
++  auto cancel_sub = node->create_subscription<std_msgs::msg::Int64>("/tracking/cancel",10,
++      [](std_msgs::msg::Int64::ConstSharedPtr msg) {
++        cancel_ns = std::max(cancel_ns,msg->data);
++        if (receive_traj_ && start_time_.nanoseconds() <= cancel_ns) receive_traj_ = false;
++      });
+   auto bspline_sub = node->create_subscription<traj_utils::msg::Bspline>(
+       "planning/bspline",
+       10,

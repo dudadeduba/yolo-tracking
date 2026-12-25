@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>目标跟踪实验 · 遮挡与恢复</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#edf1f4;color:#172d40;font:15px/1.6 system-ui,sans-serif}
+main{max-width:1140px;margin:auto;padding:24px}
+header,.bar,.line,nav,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.line{justify-content:space-between}
+h1{font-size:26px;margin:0;letter-spacing:.04em}
+small,.sub{color:#5c7082;font-size:13px}
+button,select{cursor:pointer;font:inherit;border:1px solid #ccdae1;border-radius:8px;background:white;color:inherit;padding:6px 14px}
+button.on,#play{background:#0a6661;color:white;border-color:#0a6661}
+nav{margin:18px 0;gap:8px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 284px;gap:15px}
+section,aside,footer{background:white;border-radius:14px;overflow:hidden;border:1px solid #dce4e8}
+canvas{width:100%;display:block}
+.legend{padding:12px 16px;font-size:13px;gap:8px 16px}
+.legend b{margin-right:5px;font-size:16px}
+aside{padding:19px;display:flex;flex-direction:column;gap:11px}
+#state{font-weight:bold;font-size:23px}
+#note{font-size:14px;min-height:68px;margin:0;color:#456072}
+strong,time{font-variant-numeric:tabular-nums}
+hr{width:100%;height:1px;border:none;background:#e4ebef;margin:3px 0}
+#events{display:flex;gap:6px;flex-wrap:wrap}
+#events button{font-size:12px;padding:4px 8px}
+footer{padding:14px 20px;margin:14px 0}
+#slider{width:100%;margin:0;accent-color:#0a6661;cursor:pointer}
+#strip{height:10px;border-radius:5px;display:flex;margin:4px 0 10px;overflow:hidden}
+.bar small{margin-left:auto}
+@media(max-width:850px){.layout{grid-template-columns:1fr}main{padding:12px}aside{gap:6px}#note{min-height:0}.bar small{margin:0}}
+</style>
+<main>
+<header><h1>目标跟踪 · 遮挡与恢复</h1><small id="meta"></small></header>
+<nav><button data-case="normal">绕障恢复</button><button data-case="loss">持续丢失</button><button data-case="outlier">连续误检</button><button data-case="pose">定位中断</button></nav>
+<div class="layout">
+<section><canvas width="1600" height="930" id="map" aria-label="俯视图，右为世界 X 正方向，上为 Y 正方向"></canvas>
+<div class="legend"><span><b style="color:#007e9a">▲</b>无人机</span><span><b style="color:#cf6918">●</b>目标真值</span><span><b style="color:#9066bd">×</b>观测</span><span><b style="color:#159965">◎</b>滤波估计</span><span><b style="color:#00889d">◇</b>跟随航点</span><span>⊕ 最后可靠位置</span></div></section>
+<aside>
+<div><small>当前状态</small><div id="state"></div></div><p id="note"></p>
+<div class="line"><span id="distanceLabel">实际间距</span><strong id="dist"></strong></div>
+<div class="line">无人机速度<strong id="speed"></strong></div>
+<div class="line">位置估计误差<strong id="err"></strong></div>
+<hr><small id="metricTitle">全程有观测且有估计的帧 · 位置 RMSE</small>
+<div class="line"><span id="metricLabel">原始观测 → 滤波后</span><strong id="metric"></strong></div>
+<hr><small>跳到关键时刻</small><div id="events"></div>
+</aside></div>
+<footer>
+<input id="slider" type="range" min="0" step="1" value="0" aria-label="仿真时间">
+<div id="strip"></div>
+<div class="bar"><button id="play">播放</button><button id="reset">回到开头</button><time id="clock"></time>
+<select id="rate" aria-label="速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option selected value="1">1×</option><option value="2">2×</option></select>
+<small>拖动时间轴查看状态 · 空格播放或暂停 · 左右键逐帧</small></div>
+</footer>
+<div class="sub">固定高度二维仿真 · 每格 1 米 · 阴影扇形为相机水平视场范围，墙体会阻断观测。橙色真值仅用于模拟传感器和评估。虚线框为规划余量。</div>
+</main>
+<script>
+const D=/*DATA*/;
+const $=id=>document.getElementById(id),ctx=$('map').getContext('2d')
+const states={
+ FIXED:['固定航点','#087767','直达路线穿过墙体。观察 EGO 生成的绕行轨迹和无人机离终点的距离。'],
+ WAIT:['初始确认','#687890','等待连续三帧通过位置一致性检查。'],
+ TRACK:['正常跟踪','#087767','根据估计位置更新跟随航点，期望水平间距 '+D.distance.toFixed(1)+' 米。'],
+ PREDICT:['短时预测','#bd6b16','观测缺失或偏差过大，撤回原航点，减速并预测位置。'],
+ SEARCH:['绕障搜索','#c56924','根据最后可靠位置和预测方向，寻找视线通畅的观察点。'],
+ REACQUIRE:['重新确认','#7450af','候选位置与预测相符，连续三帧通过后恢复跟踪。'],
+ HOLD:['停止跟随','#ad3848','已清除航点并减速。恢复观测后仍保持停止，等待重新初始化。']
+}
+const xy=([x,y])=>[36+74*x,231-74*y]
+function line(points,color,width=2,dash=[]){
+ ctx.beginPath();points.forEach((p,i)=>ctx[i?'lineTo':'moveTo'](...xy(p)))
+ ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.stroke();ctx.setLineDash([])
+}
+function dot(p,r,c,fill=true){
+ ctx.beginPath();ctx.arc(...xy(p),r,0,2*Math.PI);ctx.lineWidth=2.4;ctx.fillStyle=ctx.strokeStyle=c
+ if(fill)ctx.fill();else ctx.stroke()
+}
+function label(x,y,s,color='#9db9cc'){
+ ctx.fillStyle=color;ctx.font='14px system-ui';ctx.fillText(s,x,y)
+}
+let rows,index=0,playing=false,lastTime=0,elapsed=0,animation
+function draw(i){
+ index=i;const r=rows[i], [name,color,note]=states[r.state]
+ $('state').textContent=name;$('state').style.color=color
+ $('note').textContent=r.state==='SEARCH'&&!r.path.length?'未找到可达观察点，减速等待。':note
+ $('dist').textContent=r.dist.toFixed(2)+' m'
+ $('speed').textContent=Math.hypot(...r.v).toFixed(2)+' m/s'
+ if(D.ego){
+  $('err').parentElement.firstChild.textContent=r.state==='FIXED'?'参考点偏差':'间距偏差'
+  $('err').textContent=r.state==='FIXED'?(r.ref?Math.hypot(r.ref[0]-r.p[0],r.ref[1]-r.p[1],r.ref[2]-r.z).toFixed(2)+' m':'—'):(r.dist-D.distance).toFixed(2)+' m'
+ }else $('err').textContent=r.est?Math.hypot(...r.est.map((x,j)=>x-r.target[j])).toFixed(2)+' m':'—'
+ $('slider').value=i;$('clock').textContent=r.t.toFixed(2)+' / '+rows.at(-1).t.toFixed(2)+' s'
+ ctx.setTransform(2,0,0,2,0,0);ctx.fillStyle='#102536';ctx.fillRect(0,0,800,465)
+ for(let x=0;x<=10;x++)line([[x,-3.2],[x,3.2]],'#213d51',1)
+ for(let y=-3;y<=3;y++)line([[-1,y],[11,y]],'#213d51',1)
+ const [x,y]=xy(r.p)
+ ctx.save();ctx.translate(x,y);ctx.rotate(-r.yaw)
+ ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,220,-.65,.65);ctx.closePath()
+ ctx.fillStyle='#50dbf51b';ctx.fill();ctx.restore()
+ for(const [a,b,c,d] of D.blocks){
+  const [u,v]=xy([a,d]),w=74*(c-a),h=74*(d-b)
+  ctx.setLineDash([5,5]);ctx.strokeStyle='#7291a4';ctx.lineWidth=1
+  ctx.strokeRect(u-29.6,v-29.6,w+59.2,h+59.2);ctx.setLineDash([])
+  ctx.fillStyle='#435c70';ctx.fillRect(u,v,w,h)
+  label(u+w/2-14,v+h/2+4,'墙体','#e2eef6')
+ }
+ const past=rows.slice(0,i+1)
+ line(past.map(f=>f.target),'#f49f5e',2,[5,4]);line(past.map(f=>f.p),'#47d9ee',2.8)
+ if(r.state!=='FIXED')line([r.p,r.target],r.visible?'#819caf':'#ff6e6e',1.5,[3,5])
+ if(r.path.length){
+  if(D.ego){
+   if(r.controls.length)line(r.controls,'#62edff',2,[7,5])
+   if(r.ref)dot(r.ref,4,'white')
+  }else line([r.p,...r.path],'#62edff',2,[7,5])
+  const [a,b]=r.path.at(-1)
+  line([[a-.13,b],[a,b+.13],[a+.13,b],[a,b-.13],[a-.13,b]],'#62edff',2)
+ }
+ if(r.anchor&&['PREDICT','SEARCH','REACQUIRE'].includes(r.state)){
+  dot(r.anchor,8,'#fff',false);dot(r.anchor,2,'#fff')
+  const [a,b]=xy(r.anchor);label(a+11,b-9,'最后可靠位置','#fff')
+ }
+ dot(r.target,6,'#ffab62')
+ if(r.est)dot(r.est,11,'#60efb6',false)
+ if(r.obs){
+  const [a,b]=r.obs
+  for(const s of [-1,1])line([[a-.08,b-s*.08],[a+.08,b+s*.08]],'#d5abff',2.5)
+ }
+ ctx.save();ctx.translate(x,y);ctx.rotate(-r.yaw)
+ ctx.fillStyle='#66e3fc';ctx.beginPath();ctx.moveTo(15,0);ctx.lineTo(-10,10);ctx.lineTo(-6,0);ctx.lineTo(-10,-10);ctx.closePath();ctx.fill();ctx.restore()
+ if(D.ego)label(555,448,'高度 '+r.z.toFixed(2)+' m   ·   轨迹 ID '+(r.trajectory??'—'))
+ label(15,26,r.state==='FIXED'?'固定目标 · 三维点云':!r.pose?'定位中断':!r.visible?'视线被墙体遮挡':r.obs?'收到观测':'目标观测缺失',r.obs?'#bcdae7':'#ffb078')
+ label(15,448,'Y ↑     X →')
+}
+function pause(){cancelAnimationFrame(animation);playing=false;$('play').textContent='播放'}
+function jump(i){pause();draw(Math.min(rows.length-1,Math.max(0,i)))}
+function load(key){
+ rows=D[key];$('slider').max=rows.length-1
+ document.querySelectorAll('[data-case]').forEach(b=>b.classList.toggle('on',b.dataset.case===key))
+ const m=D.stats[key]
+ if(D.ego){
+  $('distanceLabel').textContent=key==='wall'?'距终点':'实际间距'
+  $('metricTitle').textContent='全程最近墙距 '+m.min_wall_m+' m（机体中心）'
+  $('metricLabel').textContent='航点 / B 样条 / 位置指令'
+  $('metric').textContent=[m.goals,m.splines,m.commands].join(' / ')
+ }else $('metric').textContent=[m.raw_rmse_m,m.filtered_rmse_m].map(x=>(x*100).toFixed(1)).join(' → ')+' cm'
+ $('events').replaceChildren();$('strip').replaceChildren()
+ if(key==='wall'){
+  for(const [label,frame] of [['首条轨迹',rows.findIndex(r=>r.ref)],['经过墙侧',rows.findIndex(r=>r.p[0]>3.5)],['到达墙后',rows.findIndex(r=>r.p[0]>4.6)],['结束',rows.length-1]]){
+   if(frame<0)continue
+   const b=document.createElement('button')
+   b.textContent=rows[frame].t.toFixed(2)+'s '+label;b.onclick=()=>jump(frame);$('events').append(b)
+  }
+ }
+ for(let i=0;i<rows.length;){
+  const r=rows[i], [name,color]=states[r.state],first=i
+  while(i<rows.length&&rows[i].state===r.state)i++
+  const segment=document.createElement('span')
+  segment.style.background=color;segment.style.flex=i-first;segment.title=name
+  $('strip').append(segment)
+  const afterConfirmation = r.state==='TRACK' && ['WAIT','REACQUIRE'].includes(rows[first-1]?.state)
+  if(afterConfirmation || ['REACQUIRE','SEARCH','HOLD'].includes(r.state) || (r.state==='PREDICT' && i-first>=4)){
+   const b=document.createElement('button')
+   b.textContent=r.t.toFixed(2)+'s '+name;b.onclick=()=>jump(first);$('events').append(b)
+  }
+ }
+ jump(0)
+}
+function step(now){
+ if(!playing)return
+ elapsed+=Math.max(0,now-lastTime)*Number($('rate').value)/1000;lastTime=now
+ const i=Math.min(rows.length-1,Math.floor(elapsed/D.dt))
+ if(i!==index)draw(i)
+ if(index===rows.length-1)pause();else animation=requestAnimationFrame(step)
+}
+$('play').onclick=()=>{
+ if(playing)return pause()
+ if(index===rows.length-1)draw(0)
+ playing=true;elapsed=rows[index].t;lastTime=performance.now();$('play').textContent='暂停';animation=requestAnimationFrame(step)
+}
+$('reset').onclick=()=>jump(0)
+$('slider').oninput=e=>jump(Number(e.target.value))
+document.querySelectorAll('[data-case]').forEach(b=>b.onclick=()=>load(b.dataset.case))
+document.onkeydown=e=>{
+ if(e.target.tagName==='SELECT')return
+ if(e.code==='Space'){e.preventDefault();$('play').click()}
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();jump(index+(e.key==='ArrowRight'?1:-1))}
+}
+$('meta').textContent='离线仿真  /  '+Math.round(1/D.dt)+' Hz  /  随机种子 '+D.seed
+if(D.ego){
+ document.title=document.querySelector('h1').textContent='EGO · 规划器闭环回放'
+ $('meta').textContent='ROS 2 Humble  /  EGO + 模拟飞行器'
+ const nav=document.querySelector('nav')
+ nav.replaceChildren()
+ for(const [key,name] of Object.entries({wall:'固定航点绕墙',slow:'慢速跟随 · 0.13 m/s',follow:'较快跟随 · 0.245 m/s'})){
+  if(!D[key])continue
+  const b=document.createElement('button');b.textContent=name;b.onclick=()=>load(key);nav.append(b);b.dataset.case=key
+ }
+ document.querySelector('.sub').textContent='俯视投影 · 每格 1 米 · 橙点为目标真值或固定终点，青色虚线连接 EGO 的 B 样条控制点，白点为当前轨迹参考。墙外框为候选点筛选余量。'
+ load(Object.keys(D.stats)[0])
+}else load('normal')
+</script>
+</html>
