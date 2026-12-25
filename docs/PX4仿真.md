@@ -32,7 +32,7 @@ bash run.sh late
 python3 crossing_report.py
 ```
 
-打开 [crossing.html](px4_rgbd_follow_v2/sim/sitl/crossing.html) 切换和拖动回放。dynamic 从第 18 秒开始横穿，要求遮挡后再次跟踪并越过障碍物的横坐标。late 从第 21 秒开始横穿，回归检查拒绝规划后不再执行旧指令，最大水平位移小于 0.5 米。若规划器产生另一种结果，应查看本轮输出目录的 result.json，不能用旧回放判断新一轮是否通过。
+打开 [crossing.html](../px4_rgbd_follow_v2/sim/sitl/crossing.html) 切换和拖动回放。dynamic 从第 18 秒开始横穿，要求遮挡后再次跟踪并越过障碍物的横坐标。late 从第 21 秒开始横穿，回归检查拒绝规划后不再执行旧指令，最大水平位移小于 0.5 米。若规划器产生另一种结果，应查看本轮输出目录的 result.json，不能用旧回放判断新一轮是否通过。
 
 Gazebo 通过 set_pose_vector 移动目标和有碰撞体的箱子。点云和目标可见性由设定位置计算，不包含传感器噪声、识别错误或身份混淆。统计从第 17 秒开始到第 46 秒模拟切换模式之前，距离按 PX4 估计中心和箱体设定边界计算，未扣除机身尺寸。停止时使用仿真位置保持，实机控制端尚未接入。
 
@@ -48,13 +48,13 @@ Gazebo 通过 set_pose_vector 移动目标和有碰撞体的箱子。点云和�
 bash px4_rgbd_follow_v2/sim/sitl/run.sh dds
 ```
 
-[实验脚本](px4_rgbd_follow_v2/sim/sitl/experiment.py) 用现有 MAVLink 仿真环境准备起飞和模拟遥控输入。初次低空试验未得到有效航向，交接被拒绝。回归场景先让仿真机完成磁航向对准，再回到跟踪高度。仿真使用理想光学观测、模拟点云和机体位姿，障碍物保持在路径外。这个场景只测试控制交接。
+[实验脚本](../px4_rgbd_follow_v2/sim/sitl/experiment.py) 用现有 MAVLink 仿真环境准备起飞和模拟遥控输入。初次低空试验未得到有效航向，交接被拒绝。回归场景先让仿真机完成磁航向对准，再回到跟踪高度。仿真使用理想光学观测、模拟点云和机体位姿，障碍物保持在路径外。这个场景只测试控制交接。
 
-第 28 秒停止 MAVLink 位置设定值，改由 [ROS 2 适配器](px4_rgbd_follow_v2/px4_link.py) 和 [隔离测试发布端](px4_rgbd_follow_v2/sim/sitl/dds_check.py) 经 Micro XRCE-DDS UDP 发送位置与航向。输入取自通过跟随节点检查的 /tracking/reference。交接要求飞机已在空中、已解锁、处于 Offboard，遥控信号、定位和航向均有效。一次对齐 VINS 和 PX4 的水平原点及航向，并翻转高度方向。不提供自动解锁、重试切模式或自动起飞的接口。
+第 28 秒停止 MAVLink 位置设定值，改由 [ROS 2 适配器](../px4_rgbd_follow_v2/px4_link.py) 和 [隔离测试发布端](../px4_rgbd_follow_v2/sim/sitl/dds_check.py) 经 Micro XRCE-DDS UDP 发送位置与航向。输入取自通过跟随节点检查的 /tracking/reference。交接要求飞机已在空中、已解锁、处于 Offboard，遥控信号、定位和航向均有效。一次对齐 VINS 和 PX4 的水平原点及航向，并翻转高度方向。不提供自动解锁、重试切模式或自动起飞的接口。
 
-第 36 秒隐藏目标，检查退出跟踪、固定位置参考和持续丢失锁定。第 44 秒模拟拨杆切至 Position，要求终止控制心跳与位置指令、消息计数不再增加。退出锁定只能通过新建会话重新交接。最后一行应有 `PASS dds`，通过后才会更新 [dds.json](px4_rgbd_follow_v2/sim/sitl/dds.json)。核对记录时使用 rows 中的 dds 字段，output 只记录原仿真 MAVLink 发送开关。
+第 36 秒隐藏目标，检查退出跟踪、固定位置参考和持续丢失锁定。第 44 秒模拟拨杆切至 Position，要求终止控制心跳与位置指令、消息计数不再增加。退出锁定只能通过新建会话重新交接。最后一行应有 `PASS dds`，通过后才会更新 [dds.json](../px4_rgbd_follow_v2/sim/sitl/dds.json)。核对记录时使用 rows 中的 dds 字段，output 只记录原仿真 MAVLink 发送开关。
 
-[保护逻辑](px4_rgbd_follow_v2/offboard_guard.py) 只在 TRACK 且参考有效时跟随，搜索阶段保持位置。定位失效、失去人工输入、飞控退出或状态过期时停止输出，实际后续动作由 PX4 配置决定。参考增量限制并不保证真实制动距离。未验证实机坐标对齐、串口时序、真实遥控拨杆和失联动作。机载部署包提供控制接口库。地面入口不实例化控制发布端，只有 ev-check 与 ev-preflight 向 PX4 转发视觉里程计。现场操作见[实飞验收清单](实飞验收.md)。
+[保护逻辑](../px4_rgbd_follow_v2/offboard_guard.py) 只在 TRACK 且参考有效时跟随，搜索阶段保持位置。定位失效、失去人工输入、飞控退出或状态过期时停止输出，实际后续动作由 PX4 配置决定。参考增量限制并不保证真实制动距离。未验证实机坐标对齐、串口时序、真实遥控拨杆和失联动作。机载部署包提供控制接口库。地面入口不实例化控制发布端，只有 ev-check 与 ev-preflight 向 PX4 转发视觉里程计。现场操作见[实飞验收清单](实飞验收.md)。
 
 ## 笔记本模式切换回归
 

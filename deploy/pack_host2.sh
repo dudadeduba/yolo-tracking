@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp ../px4_rgbd_follow_v2/sim/ego_{sim,guard}.patch "$work/"
-cp ../机载部署.md "$work/README.md"
+cp ../docs/机载部署.md "$work/README.md"
 cp -r host2/{*.sh,*.py,bytetrack} edge2/{px4_msgs_1.17.tar.gz,bench.py,run.sh,librknnrt.so,wheels} build_v2/{meter.rknn,sample.jpg} \
    joint/{ros_meter.py,start_joint.py,stop_course.py,d435i_joint.yaml,fastdds.xml} camera/live.py \
    ../px4_rgbd_follow_v2/{offboard_guard,px4_link,trajectory_gate,meter_core,target_ros,follow_node,follow_world,target_tracker,follow_core,depth_estimator,sim/tracking}.py "$work/"
