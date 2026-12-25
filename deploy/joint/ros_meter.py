@@ -234,8 +234,9 @@ def measure(streams, model, check, seconds=30, warmup=10):
         optical = streams.node.create_publisher(PointStamped,'/tracking/target_camera',5)
     estimator = DepthEstimator()
     field = getattr(streams,"field",None)
+    continuous = seconds is None
     detected = 0
-    states, timings = Counter(),[]
+    states, timings = Counter(), deque(maxlen=300) if continuous else []
     samples = []
     mode = os.getenv('JOINT_SAMPLES')
     sample_times = deque([2, 12, 22] if mode == '1' else [])
@@ -251,7 +252,7 @@ def measure(streams, model, check, seconds=30, warmup=10):
         if field:
             columns += ' elapsed_s live_ids hit injected capture_to_publish_ms'
         writer.writerow(columns.split())
-        while warmup or monotonic()-start < seconds:
+        while warmup or continuous or monotonic()-start < seconds:
             (stamp,rt,color),(ds,dt,depth),info = streams.get(check)
             if (info.width,info.height)!=(color.width,color.height) or min(info.k[0],info.k[4])<=0:
                 raise ValueError('Color camera intrinsics are missing or incompatible')
@@ -290,7 +291,7 @@ def measure(streams, model, check, seconds=30, warmup=10):
                     start = report = now
                     if field:
                         field.start=start
-                    print(f'Starting {seconds}s joint test')
+                    print("Continuous tracking" if continuous else f"Starting {seconds}s joint test")
                 continue
             if now-min(rt,dt) > .30:
                 state,z,right,down = 'STALE',None,None,None
@@ -313,10 +314,14 @@ def measure(streams, model, check, seconds=30, warmup=10):
             extra = field.record(now-start,stamp,color,boxes,tracks,result,state) if field else []
             writer.writerow([stamp,ds,(stamp-ds)/1e6,len(boxes),score,state,z,right,down,*ms,key,*extra])
             if now-report >= 1:
+                if continuous and log.tell() > 16*1024*1024:
+                    log.seek(0)
+                    log.truncate()
+                    writer.writerow(columns.split())
                 report=now
                 log.flush()
                 counts,_=streams.snapshot()
-                print(f'{now-start:4.1f}s processed={len(timings)/(now-start):.1f} Hz  '
+                print(f'{now-start:4.1f}s processed={sum(states.values())/(now-start):.1f} Hz  '
                       f'odom={counts["odom"]-before["odom"]} pose={counts["pose"]-before["pose"]} '
                       f'boxes={len(boxes)} ID={key} {state} Z={round(z,3) if z else "-"}')
     elapsed = monotonic()-start
@@ -364,6 +369,10 @@ def run_test(streams,check):
         seconds=int(os.getenv('METER_SECONDS','30'))
         if not 1<=seconds<=3600:
             raise ValueError("METER_SECONDS must be in [1,3600]")
+        if os.getenv('METER_CONTINUOUS')=='1':
+            if os.getenv('FIELD_CASE') or os.getenv('JOINT_SAMPLES') or os.getenv('METER_BYTETRACK')!='1':
+                raise ValueError('Continuous tracking cannot run a benchmark')
+            seconds=None
         measure(streams,model,check,seconds=seconds)
     finally:
         model.release()

@@ -1,4 +1,4 @@
-"""Ground stack. Only ev-check and ev-preflight forward vision. Never issue flight setpoints."""
+"""Camera, localization and planning only. Flight control has a separate lifecycle."""
 import os
 import sys
 from pathlib import Path
@@ -14,12 +14,14 @@ HERE=Path(__file__).resolve().parent
 def build(context):
     mode=LaunchConfiguration('mode').perform(context)
     ev=mode in ('ev-check','ev-preflight')
+    nav=mode=='navigation'
+    track=mode=='tracking'
     full=mode in ('full','shadow')
     if mode!='simulation' and mode!='preview' and (os.getenv('ROS_DOMAIN_ID')!='93' or os.getenv('ROS_LOCALHOST_ONLY')!='1'):
         raise RuntimeError('Launch full through board.sh stack full')
     if mode=='simulation' and (os.getenv('ROS_DOMAIN_ID') not in ('91','92') or os.getenv('ROS_LOCALHOST_ONLY')!='1'):
         raise RuntimeError('Use the isolated simulation runner')
-    planning=full or mode=='simulation'
+    planning=full or track or mode=='simulation'
     root=Path.home()/'d435i_vins_px4_uav'
     processes=[]
 
@@ -27,14 +29,14 @@ def build(context):
         processes.append(ExecuteProcess(cmd=list(map(str,args)),name=name,output='screen',
                                         on_exit=[Shutdown(reason=name+' exited')]))
 
-    if full or ev or mode in ('vision','vins'):
+    if full or nav or ev or mode in ('vision','vins'):
         sys.path.insert(0,str(HERE))
         from start_joint import CONFIG,local_config,existing,camera_command
         import yaml
         if existing():
             raise RuntimeError('Camera or VINS already running. Use preview for existing streams.')
         settings=yaml.safe_load((HERE/'d435i_joint.yaml').read_text())
-        if full:
+        if full or nav:
             settings.update({'pointcloud.enable':True,'pointcloud.stream_filter':3,
                          'pointcloud.stream_index_filter':1,'pointcloud.allow_no_texture_points':True})
         start('camera',camera_command(settings))
@@ -49,12 +51,13 @@ def build(context):
             return processes
         start('body_tf',['ros2','run','vins_px4_bridge','vins_px4_odometry_bridge',
               '--ros-args','--params-file',root/'IARC_dev/ros2_ws/src/vins_px4_bridge/config/vins_px4_bridge.yaml',
-              '-p','publish_to_px4:='+('true' if ev else 'false'),
+              '-p','publish_to_px4:='+('true' if ev or nav else 'false'),
               '-p','px4_visual_odom_topic:=/tracking/vision_input'])
         if ev or mode=='shadow':
             start('ground',['bash',HERE/'px4_readonly.sh',mode])
-        if ev:
+        if ev or nav:
             return processes
+    if full or track:
         start('world_cloud',['ros2','launch','ego_cloud_bridge','ego_cloud_bridge.launch.py'])
     follow=HERE/'follow_node.py'
     if not follow.exists():
@@ -76,4 +79,4 @@ def build(context):
 
 def generate_launch_description():
     return LaunchDescription([DeclareLaunchArgument('mode',default_value='preview',
-        choices=['preview','full','simulation','vision','vins','shadow','ev-check','ev-preflight']),OpaqueFunction(function=build)])
+        choices=['navigation','tracking','preview','full','simulation','vision','vins','shadow','ev-check','ev-preflight']),OpaqueFunction(function=build)])

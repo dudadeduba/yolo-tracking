@@ -10,7 +10,7 @@ if [[ ! -f px4-check/install/local_setup.bash ]]; then
     work=$(mktemp -d "$root/px4-check.XXXXXXXX")
     cd "$work"
     tar -xzmf "$root/px4_msgs_1.17.tar.gz" px4_msgs/{CMakeLists.txt,package.xml,LICENSE} \
-        px4_msgs/msg/{VehicleStatus,VehicleLocalPosition,VehicleLandDetected,FailsafeFlags,OffboardControlMode,TrajectorySetpoint,VehicleOdometry,EstimatorStatusFlags,BatteryStatus,ManualControlSetpoint}.msg
+        px4_msgs/msg/{VehicleCommand,VehicleCommandAck,VehicleStatus,VehicleLocalPosition,VehicleLandDetected,FailsafeFlags,OffboardControlMode,TrajectorySetpoint,VehicleOdometry,EstimatorStatusFlags,BatteryStatus,ManualControlSetpoint}.msg
     MAKEFLAGS=-j2 colcon build --base-paths "$work/px4_msgs" --cmake-args -DBUILD_TESTING=OFF
     ln -s "$work" "$root/px4-check"
     cd "$root"

@@ -53,10 +53,11 @@ def start(dynamic=False):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('case',choices=['switch','wall','loss','takeoff','dynamic','late','dds','dds_loss','dds_pilot'],default='switch',nargs='?')
+    parser.add_argument('case',choices=['switch','wall','loss','takeoff','dynamic','late','dds','dds_loss','dds_pilot','dds_laptop'],default='switch',nargs='?')
     case = parser.parse_args().case
     disconnect=case=='dds_loss'
-    pilot=case=='dds_pilot'
+    laptop=case=='dds_laptop'
+    pilot=case=='dds_pilot' or laptop
     dds=case=='dds' or disconnect or pilot
     dynamic=dds or case in ('dynamic','late')
     root = start(dynamic)
@@ -69,7 +70,7 @@ def main():
         scene=Scene(io,late=case=='late')
     if dds:
         from dds_check import TestTransport
-        transport=TestTransport(io,root,pilot)
+        transport=TestTransport(io,root,pilot,laptop)
         scene.cross_at=100  # keep the obstacle out of the way in this test
     link = mavutil.mavlink_connection('udpin:127.0.0.1:14550',source_system=255)
     if not link.wait_heartbeat(timeout=18):
@@ -83,7 +84,7 @@ def main():
     retired = False
     flying = False
     rows = []
-    takeover = {'dds_pilot':44,'dds_loss':35,'dds':44,'late':46,'dynamic':46,'wall':55,'takeoff':15}.get(case,27)
+    takeover = {'dds_laptop':44,'dds_pilot':44,'dds_loss':35,'dds':44,'late':46,'dynamic':46,'wall':55,'takeoff':15}.get(case,27)
     for i in range((takeover+7)*20):
         t = time.monotonic()-t0
         if i%10 == 0:
@@ -106,7 +107,7 @@ def main():
         # precedes the mode switch so their effects can be checked separately.
         switch = case not in ('loss','dds_loss') and t>=takeover
         ch5 = 2000 if t>=7 and not switch else 1500
-        if pilot and 24<=t<31:
+        if pilot and 24<=t and (laptop or t<31):
             ch5=1500
         roll = 1750 if not dds and case!='takeoff' and 21<=t<22 else 1500
         link.mav.rc_channels_override_send(1,1,roll,1500,1500,1500,ch5,1000,1500,1500)
@@ -188,6 +189,9 @@ def main():
         waiting=[r for r in rows if 28.2<r['t']<31]
         assert waiting and all(r['mode']=='POSCTL' and not r['output'] and r['dds']['ned'] is None for r in waiting)
         assert all(r['mode']=='OFFBOARD' for r in rows if 32<r['t']<takeover)
+        if laptop:
+            assert all(r['ch5']==1500 for r in rows if r['t']>=24)
+            print('Confirmed both DO_SET_MODE commands with unchanged pilot switch')
         print('Pilot handover, pre-entry heartbeats',transport.pilot.heartbeats)
     else:
         assert all(r['mode']=='OFFBOARD' for r in rows if 12<r['t']<takeover), 'Offboard lost early'

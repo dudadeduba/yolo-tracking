@@ -70,6 +70,8 @@ upload_and_test() {
     ssh "${ssh_options[@]}" khadas@10.42.0.1 "reuse='$reuse'; export JOINT_SAMPLES=$samples;" 'set -eu
         base="$HOME/yolo_tracking"
         mkdir -p "$base"
+        exec 9>"$base/.ground.lock"
+        flock -n 9 || { echo "BUSY flight or ground test"; exit 1; }
         if [ -n "$reuse" ] && [ ! -d "$base/$reuse" ]; then
             echo "Previous upload missing. Run again without --reuse." >&2
             exit 1

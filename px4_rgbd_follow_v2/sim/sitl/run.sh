@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 cd "$(dirname "$0")"
-if [[ ${1:-} == dynamic || ${1:-} == late || ${1:-} == dds || ${1:-} == dds_loss || ${1:-} == dds_pilot ]]; then
+if [[ ${1:-} == dynamic || ${1:-} == late || ${1:-} == dds || ${1:-} == dds_loss || ${1:-} == dds_pilot || ${1:-} == dds_laptop ]]; then
     if [[ ! -x ../.ego/move_scene || move_scene.cpp -nt ../.ego/move_scene ]]; then bash build_scene.sh; fi
     if [[ ! -x ../.ego/install/ego_planner/lib/ego_planner/ego_planner_node || ../ego_guard.patch -nt ../.ego/install/ego_planner/lib/ego_planner/ego_planner_node ]]; then bash ../build_ego.sh; fi
 fi
@@ -11,7 +11,7 @@ exec unshare -Urnim --pid --fork --kill-child bash -ec '
     mount -t tmpfs tmpfs /dev/shm
     source /opt/ros/humble/setup.bash
     source ../.ego/install/local_setup.bash
-    if [[ $1 == dds || ${1:-} == dds_loss || ${1:-} == dds_pilot ]]; then source "$HOME/px4_ros_uxrce_dds_ws/install/local_setup.bash"; fi
+    if [[ $1 == dds || ${1:-} == dds_loss || ${1:-} == dds_pilot || ${1:-} == dds_laptop ]]; then source "$HOME/px4_ros_uxrce_dds_ws/install/local_setup.bash"; fi
     source environment.sh
     export ROS_DOMAIN_ID=92 ROS_LOCALHOST_ONLY=1 OPENBLAS_NUM_THREADS=1
     export PX4_SIM_MODEL=gz_x500 PX4_GZ_WORLD=default HEADLESS=1 GZ_IP=127.0.0.1 GZ_PARTITION="uav_test_$$"

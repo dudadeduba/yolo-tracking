@@ -7,11 +7,11 @@ from pathlib import Path
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[1]))
-from px4_link import Px4Link, PositionOutput, PilotHandoff
+from px4_link import Px4Link, PositionOutput, PilotHandoff, ModeSwitch
 
 
 class TestTransport:
-    def __init__(self,io,root,pilot=False):
+    def __init__(self,io,root,pilot=False,laptop=False):
         if (os.getpid()!=1 or socket.if_nameindex()!=[(1,'lo')] or
                 os.getenv('ROS_DOMAIN_ID')!='92' or os.getenv('ROS_LOCALHOST_ONLY')!='1'):
             raise RuntimeError('Isolated SITL only')
@@ -21,6 +21,7 @@ class TestTransport:
         self.link=Px4Link(io.node)
         self.writer=PositionOutput(self.link)
         self.pilot=PilotHandoff(self.writer) if pilot else None
+        self.switch=ModeSwitch(self.link) if laptop else None
         self.last=None
 
     def disconnect(self):
@@ -35,7 +36,16 @@ class TestTransport:
         if self.pilot is not None:
             if self.pilot.start is None:
                 self.pilot.request()
+            if self.switch and t>=44 and self.switch.target=='offboard':
+                g.pin('RETURN_TO_PILOT')
+                assert self.switch.request('position')
             output=self.pilot.update()
+            if self.switch and t>=31 and self.switch.target is None:
+                assert self.pilot.heartbeats>20 and self.switch.request('offboard')
+            if self.switch and t>=32 and t<44:
+                assert self.switch.confirmed() and self.switch.result==0, (t,self.switch.confirmed(),self.switch.result,self.link.status_msg.nav_state)
+            if self.switch and t>=45:
+                assert self.switch.confirmed() and self.switch.result==0, (t,self.switch.confirmed(),self.switch.result,self.link.status_msg.nav_state)
         elif g.phase=='IDLE':
             if not g.adopt(self.link.now()):
                 print('Inputs',g.inputs,'now',self.link.now())

@@ -35,15 +35,15 @@ stack|preview|observe)
     if [[ $1 == stack ]]; then
         mode=${2:-preview}
         case "$mode" in
-        full|vision|vins|shadow|ev-check|ev-preflight)
+        full|vision|vins|shadow|ev-check|ev-preflight|navigation|tracking)
             course="$HOME/d435i_vins_px4_uav"
             export ROS_DOMAIN_ID=93 ROS_LOCALHOST_ONLY=1
             source "$course/rs_ws/install/setup.bash"
             if [[ $mode != vision ]]; then source "$course/vins_ws_clean/install/setup.bash"; fi
-            if [[ $mode == full || $mode == shadow || $mode == ev-* ]]; then
+            if [[ $mode == full || $mode == shadow || $mode == ev-* || $mode == navigation || $mode == tracking ]]; then
                 source "$course/IARC_dev/ros2_ws/install/setup.bash"
             fi
-            if [[ $mode == full || $mode == shadow ]]; then
+            if [[ $mode == full || $mode == shadow || $mode == tracking ]]; then
                 source "$course/px4_ego_ws/install/setup.bash"
                 source "$PWD/guarded/install/local_setup.bash"
             fi
@@ -51,6 +51,12 @@ stack|preview|observe)
         preview) ;;
         *) echo 'stack preview|vision|vins|full|shadow|ev-check|ev-preflight'; exit 2;;
         esac
+        if [[ $mode == tracking ]]; then
+            unset FIELD_CASE JOINT_SAMPLES
+            export METER_CONTINUOUS=1
+        else
+            unset METER_CONTINUOUS
+        fi
         export METER_SECONDS=${METER_SECONDS:-300}
         export FASTRTPS_DEFAULT_PROFILES_FILE="$PWD/fastdds.xml"
         root="$PWD"
